@@ -56,7 +56,26 @@ def card(label, body, footer, name):
     d.rectangle((0,0,1080,24), fill="#168CFF")
     d.text((90,260),"LOOTSTOP",font=ImageFont.truetype(font,82),fill="#168CFF")
     d.text((90,430),label,font=ImageFont.truetype(font,48),fill="white")
-    size=72
+    # Original editorial gaming illustrations, not actual game screenshots.
+    theme=(label+" "+body+" "+footer).lower()
+    accent="#168CFF"
+    if "xbox" in theme: accent="#64D879"
+    elif "nintendo" in theme: accent="#FF5267"
+    d.rounded_rectangle((90,505,990,790),radius=28,fill="#080812",outline=accent,width=4)
+    if any(k in theme for k in ("trailer","video","showcase")):
+        d.rounded_rectangle((365,545,715,745),radius=22,outline=accent,width=8)
+        d.polygon([(495,580),(495,710),(610,645)],fill=accent)
+    elif any(k in theme for k in ("update","patch","dlc")):
+        d.arc((440,545,640,745),25,325,fill=accent,width=15)
+        d.polygon([(630,555),(650,620),(585,600)],fill=accent)
+    else:
+        d.rounded_rectangle((340,555,740,730),radius=70,outline=accent,width=9)
+        d.rectangle((405,610,485,635),fill=accent)
+        d.rectangle((432,583,457,662),fill=accent)
+        for x,y in [(650,600),(690,640),(610,640),(650,680)]:
+            d.ellipse((x-12,y-12,x+12,y+12),fill=accent)
+    d.text((110,750),"LOOTSTOP  /  ORIGINAL GRAPHIC",font=ImageFont.truetype(font,22),fill="#aabbd0")
+    size=64
     while True:
         f=ImageFont.truetype(font,size)
         lines=[]
@@ -67,10 +86,10 @@ def card(label, body, footer, name):
                 lines.append(line); line=word
             else: line=candidate
         lines.append(line)
-        if len(lines)*(size+20)<=850 and all(d.textlength(l,font=f)<=900 for l in lines): break
+        if len(lines)*(size+20)<=650 and all(d.textlength(l,font=f)<=900 for l in lines): break
         size-=4
         if size<20: raise ValueError("Headline too long")
-    d.multiline_text((90,620),"\n".join(lines),font=f,fill="white",spacing=20)
+    d.multiline_text((90,830),"\n".join(lines),font=f,fill="white",spacing=20)
     d.text((90,1530),footer[:32],font=ImageFont.truetype(font,36),fill="#168CFF")
     d.text((90,1630),"lootstop.xyz",font=ImageFont.truetype(font,44),fill="white")
     im.save(OUT/name)
@@ -118,6 +137,6 @@ with wave.open(str(OUT/"music.wav"),"wb") as music:
     music.setsampwidth(2)
     music.setframerate(rate)
     music.writeframes(samples.tobytes())
-subprocess.run(["ffmpeg","-y","-i",str(OUT/"reel.mp4"),"-i",str(OUT/"music.wav"),"-filter_complex","[1:a]volume=0.18[bed];[0:a][bed]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]","-map","0:v","-map","[a]","-c:v","copy","-c:a","aac","-b:a","160k","-movflags","+faststart",str(OUT/"mixed.mp4")],check=True)
+subprocess.run(["ffmpeg","-y","-i",str(OUT/"reel.mp4"),"-i",str(OUT/"music.wav"),"-filter_complex","[1:a]volume=0.30[bed];[0:a][bed]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]","-map","0:v","-map","[a]","-c:v","copy","-c:a","aac","-b:a","160k","-movflags","+faststart",str(OUT/"mixed.mp4")],check=True)
 (OUT/"mixed.mp4").replace(OUT/"reel.mp4")
 (OUT/"caption.json").write_text(json.dumps({"stories":[{"title":t,"source":s,"url":u,"excerpt":x} for t,s,u,x in stories],"caption":caption},indent=2))

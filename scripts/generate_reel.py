@@ -26,14 +26,30 @@ else:
             if not datetime.timedelta(0)<=age<=datetime.timedelta(days=2):
                 continue
             title=clean(e.title)
-            summary=clean(e.get("summary",""))
-            summary=re.split(r"(?<=[.!?])\s+",summary)[0]
-            if len(summary.split())>25 or len(summary.split())<6 or summary.casefold()==title.casefold():
-                summary=""
+            # Select a short factual excerpt, never invent missing details.
+            raw=clean(e.get("summary",""))
+            if not raw:
+                raw=clean(" ".join(x.get("value","") for x in e.get("content",[])))
+            candidates=re.split(r"(?<=[.!?])\s+",raw)
+            title_words=set(re.findall(r"\w+",title.lower()))
+            ranked=[]
+            for sentence in candidates:
+                words=sentence.split()
+                if not 6<=len(words)<=24:
+                    continue
+                if re.search(r"read more|click here|subscribe|affiliate|all rights reserved|the post .* appeared",sentence,re.I):
+                    continue
+                tokens=set(re.findall(r"\w+",sentence.lower()))
+                overlap=len(tokens & title_words)/max(1,len(tokens))
+                if overlap>0.85:
+                    continue
+                score=overlap+0.15*bool(re.search(r"\b\d+\b",sentence))
+                ranked.append((score,sentence))
+            summary=max(ranked,default=(0,""))[1]
             items.append((stamp,title,clean(feed.feed.get("title","Gaming news")),e.link,summary))
     stories=[]
     seen=set()
-    for stamp,title,source,url,summary in sorted(items,reverse=True):
+    for stamp,title,source,url,summary in sorted(items,key=lambda item:(bool(item[4]),item[0]),reverse=True):
         key=re.sub(r"\W+","",title.casefold())
         if key in seen or any(s[2]==url for s in stories):
             continue
@@ -95,12 +111,14 @@ def card(label, body, footer, name):
     im.save(OUT/name)
 
 import re, html, wave
-segments=[("DAILY GAMING RECAP",f"Here are {len(stories)} recent gaming stories from LootStop.","Gaming news")]
+segments=[("DAILY GAMING RECAP",f"Welcome to LootStop. Here are {len(stories)} recent gaming stories, with details from the original sources.","Gaming news")]
 for i,(title,source,url,summary) in enumerate(stories,1):
     segments.append((f"NEWS {i:02d}",title,source))
     if summary:
-        segments.append(("THE DETAILS",summary,source))
-segments.append(("STAY IN THE GAME","Follow LootStop for more gaming news.","lootstop.xyz"))
+        segments.append(("SOURCE EXCERPT",summary,source))
+    else:
+        segments.append(("FULL STORY",f"Read the full report from {source} for more details.",source))
+segments.append(("STAY IN THE GAME","Follow LootStop for more gaming news. Check the caption for links to the original reports.","lootstop.xyz"))
 clips=[]
 for i,(label,body,footer) in enumerate(segments):
     card(label,body,footer,f"scene{i}.png")

@@ -8,6 +8,12 @@ FEEDS = ["https://blog.playstation.com/feed/", "https://news.xbox.com/en-us/feed
 p = argparse.ArgumentParser()
 p.add_argument("--demo", action="store_true")
 args = p.parse_args()
+import hashlib
+history_path=pathlib.Path("state/reel_history.json")
+history=json.loads(history_path.read_text()) if history_path.exists() else {}
+def story_key(title,url):
+    return hashlib.sha256(re.sub(r"\W+","",title.casefold()).encode()).hexdigest()
+
 import re, html
 def clean(value):
     return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", value)).split())
@@ -51,14 +57,15 @@ else:
     seen=set()
     for stamp,title,source,url,summary in sorted(items,key=lambda item:(bool(item[4]),item[0]),reverse=True):
         key=re.sub(r"\W+","",title.casefold())
-        if key in seen or any(s[2]==url for s in stories):
+        if story_key(title,url) in history or url in history or key in seen or any(s[2]==url for s in stories):
             continue
         seen.add(key)
         stories.append((title,source,url,summary))
         if len(stories)==3:
             break
     if not stories:
-        raise SystemExit("No fresh news")
+        print("No fresh unpublished news; skipping reel")
+        raise SystemExit(0)
 font = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 def card(label, body, footer, name):
     im = Image.new("RGB", (1080,1920), "#101020")
@@ -190,3 +197,11 @@ with wave.open(str(OUT/"music.wav"),"wb") as music:
 subprocess.run(["ffmpeg","-y","-i",str(OUT/"reel.mp4"),"-i",str(OUT/"music.wav"),"-filter_complex","[1:a]volume=0.30[bed];[0:a][bed]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]","-map","0:v","-map","[a]","-c:v","copy","-c:a","aac","-b:a","160k","-movflags","+faststart",str(OUT/"mixed.mp4")],check=True)
 (OUT/"mixed.mp4").replace(OUT/"reel.mp4")
 (OUT/"caption.json").write_text(json.dumps({"stories":[{"title":t,"source":s,"url":u,"excerpt":x} for t,s,u,x in stories],"caption":caption},indent=2))
+
+if not args.demo:
+    today=datetime.datetime.now(datetime.timezone.utc).date()
+    history={k:v for k,v in history.items() if (today-datetime.date.fromisoformat(v)).days<=30}
+    for title,source,url,summary in stories:
+        history[story_key(title,url)]=today.isoformat()
+        history[url]=today.isoformat()
+    (OUT/"reel_history.json").write_text(json.dumps(history,indent=2))

@@ -97,4 +97,27 @@ for i,(label,body,footer) in enumerate(segments):
 (OUT/"concat.txt").write_text("".join(f"file '{c}'\n" for c in clips))
 subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(OUT/"concat.txt"),"-c","copy","-movflags","+faststart",str(OUT/"reel.mp4")],check=True)
 caption="Daily Gaming Recap\n\n"+"\n\n".join(f"{title}\nSource: {source}\n{url}" for title,source,url,summary in stories)+"\n\n#LootStop #GamingNews"
+# Original synthesized instrumental bed; no third-party audio samples.
+import array
+rate=24000
+beat=60/112
+length=sum(float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=noprint_wrappers=1:nokey=1",str(OUT/c)],text=True)) for c in clips)
+samples=array.array("h")
+notes=[110,130.8128,164.8138,146.8324]
+for n in range(int(rate*length)):
+    t=n/rate
+    phase=t%beat
+    root=notes[int(t/(beat*4))%len(notes)]
+    bass=math.sin(2*math.pi*root*t)*math.exp(-phase*5)
+    arp=math.sin(2*math.pi*root*[2,3,4,3][int(t/(beat/2))%4]*t)*math.exp(-(t%(beat/2))*10)
+    kick=math.sin(2*math.pi*(48*phase+2*(1-math.exp(-phase*35))))*math.exp(-phase*24)
+    fade=max(0,min(1,t/0.5,(length-t)/0.7))
+    samples.append(int(32767*fade*(0.12*bass+0.07*arp+0.12*kick)))
+with wave.open(str(OUT/"music.wav"),"wb") as music:
+    music.setnchannels(1)
+    music.setsampwidth(2)
+    music.setframerate(rate)
+    music.writeframes(samples.tobytes())
+subprocess.run(["ffmpeg","-y","-i",str(OUT/"reel.mp4"),"-i",str(OUT/"music.wav"),"-filter_complex","[1:a]volume=0.18[bed];[0:a][bed]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]","-map","0:v","-map","[a]","-c:v","copy","-c:a","aac","-b:a","160k","-movflags","+faststart",str(OUT/"mixed.mp4")],check=True)
+(OUT/"mixed.mp4").replace(OUT/"reel.mp4")
 (OUT/"caption.json").write_text(json.dumps({"stories":[{"title":t,"source":s,"url":u,"excerpt":x} for t,s,u,x in stories],"caption":caption},indent=2))

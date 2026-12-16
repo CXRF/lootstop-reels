@@ -8,20 +8,40 @@ FEEDS = ["https://blog.playstation.com/feed/", "https://news.xbox.com/en-us/feed
 p = argparse.ArgumentParser()
 p.add_argument("--demo", action="store_true")
 args = p.parse_args()
+import re, html
+def clean(value):
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", value)).split())
 if args.demo:
-    title, source, url = "Gaming news starts here", "LootStop demo", "https://lootstop.xyz"
+    stories=[("Demo story "+str(i),"LootStop demo","https://lootstop.xyz","This is a sample news briefing for testing the daily recap format.") for i in range(1,4)]
 else:
-    items = []
-    for url in FEEDS:
-        feed = feedparser.parse(url)
+    items=[]
+    now=datetime.datetime.now(datetime.timezone.utc)
+    for feed_url in FEEDS:
+        feed=feedparser.parse(feed_url)
         for e in feed.entries:
-            stamp = e.get("published_parsed") or e.get("updated_parsed")
-            if stamp and e.get("title") and e.get("link"):
-                items.append((stamp, e.title, feed.feed.get("title", "Gaming news"), e.link))
-    if not items:
-        raise SystemExit("No dated RSS news found")
-    stamp, title, source, url = max(items)
-    if datetime.datetime.now(datetime.timezone.utc) - datetime.datetime(*stamp[:6], tzinfo=datetime.timezone.utc) > datetime.timedelta(days=2):
+            stamp=e.get("published_parsed") or e.get("updated_parsed")
+            if not (stamp and e.get("title") and e.get("link")):
+                continue
+            age=now-datetime.datetime(*stamp[:6],tzinfo=datetime.timezone.utc)
+            if not datetime.timedelta(0)<=age<=datetime.timedelta(days=2):
+                continue
+            title=clean(e.title)
+            summary=clean(e.get("summary",""))
+            summary=re.split(r"(?<=[.!?])\s+",summary)[0]
+            if len(summary.split())>25 or len(summary.split())<6 or summary.casefold()==title.casefold():
+                summary=""
+            items.append((stamp,title,clean(feed.feed.get("title","Gaming news")),e.link,summary))
+    stories=[]
+    seen=set()
+    for stamp,title,source,url,summary in sorted(items,reverse=True):
+        key=re.sub(r"\W+","",title.casefold())
+        if key in seen or any(s[2]==url for s in stories):
+            continue
+        seen.add(key)
+        stories.append((title,source,url,summary))
+        if len(stories)==3:
+            break
+    if not stories:
         raise SystemExit("No fresh news")
 font = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 def card(label, body, footer, name):
@@ -56,9 +76,12 @@ def card(label, body, footer, name):
     im.save(OUT/name)
 
 import re, html, wave
-title=html.unescape(re.sub(r"<[^>]+>","",title))
-source=html.unescape(source)
-segments=[("GAMING UPDATE","Your gaming news starts here.","Gaming news"),("THE HEADLINE",title,source),("STAY IN THE GAME","Follow LootStop for gaming updates.","lootstop.xyz")]
+segments=[("DAILY GAMING RECAP",f"Here are {len(stories)} recent gaming stories from LootStop.","Gaming news")]
+for i,(title,source,url,summary) in enumerate(stories,1):
+    segments.append((f"NEWS {i:02d}",title,source))
+    if summary:
+        segments.append(("THE DETAILS",summary,source))
+segments.append(("STAY IN THE GAME","Follow LootStop for more gaming news.","lootstop.xyz"))
 clips=[]
 for i,(label,body,footer) in enumerate(segments):
     card(label,body,footer,f"scene{i}.png")
@@ -73,4 +96,5 @@ for i,(label,body,footer) in enumerate(segments):
     clips.append(clip.name)
 (OUT/"concat.txt").write_text("".join(f"file '{c}'\n" for c in clips))
 subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(OUT/"concat.txt"),"-c","copy","-movflags","+faststart",str(OUT/"reel.mp4")],check=True)
-(OUT/"caption.json").write_text(json.dumps({"title":title,"source":source,"url":url,"caption":f"{title}\n\nSource: {source}\n{url}\n\n#LootStop #GamingNews"},indent=2))
+caption="Daily Gaming Recap\n\n"+"\n\n".join(f"{title}\nSource: {source}\n{url}" for title,source,url,summary in stories)+"\n\n#LootStop #GamingNews"
+(OUT/"caption.json").write_text(json.dumps({"stories":[{"title":t,"source":s,"url":u,"excerpt":x} for t,s,u,x in stories],"caption":caption},indent=2))

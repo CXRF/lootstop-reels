@@ -7,7 +7,7 @@ on:
         type: boolean
         default: true
 permissions:
-  contents: read
+  contents: write
 jobs:
   render:
     runs-on: ubuntu-latest
@@ -25,3 +25,11 @@ jobs:
           name: lootstop-reel
           path: output/
           retention-days: 3
+
+      - name: Host preview video on GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="reel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" output/reel.mp4 output/caption.json --repo "$GITHUB_REPOSITORY" --title "$tag" --notes "LootStop preview; not automatically published to social media." --prerelease
+          echo "Video URL: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/reel.mp4" >> "$GITHUB_STEP_SUMMARY"

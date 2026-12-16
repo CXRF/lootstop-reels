@@ -1,17 +1,22 @@
 name: LootStop Reel Preview
 on:
+  schedule:
+    - cron: '15 17 * * *'
   workflow_dispatch:
     inputs:
       demo:
         description: Generate a demo instead of live news
         type: boolean
-        default: true
+        default: false
+concurrency:
+  group: lootstop-reels
+  cancel-in-progress: false
 permissions:
   contents: write
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,15 +31,29 @@ jobs:
           python -m piper.download_voices en_US-lessac-medium
       - run: python scripts/generate_reel.py ${{ inputs.demo && '--demo' || '' }}
       - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('output/reel.mp4') != '' }}
         with:
           name: lootstop-reel
           path: output/
           retention-days: 3
 
       - name: Host preview video on GitHub Releases
+        if: ${{ hashFiles('output/reel.mp4') != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="reel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$tag" output/reel.mp4 output/caption.json --repo "$GITHUB_REPOSITORY" --title "$tag" --notes "LootStop preview; not automatically published to social media." --prerelease
           echo "Video URL: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/reel.mp4" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save generated story history
+        if: ${{ github.event_name == 'schedule' && hashFiles('output/reel_history.json') != '' }}
+        run: |
+          mkdir -p state
+          cp output/reel_history.json state/reel_history.json
+          git config user.name "LootStop automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/reel_history.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Record generated reel stories [skip ci]"
+            git push origin HEAD:main
+          fi

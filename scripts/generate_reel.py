@@ -102,10 +102,10 @@ def card(label, body, footer, name):
                 lines.append(line); line=word
             else: line=candidate
         lines.append(line)
-        if len(lines)*(size+20)<=650 and all(d.textlength(l,font=f)<=900 for l in lines): break
+        if len(lines)*(size+20)<=480 and all(d.textlength(l,font=f)<=900 for l in lines): break
         size-=4
         if size<20: raise ValueError("Headline too long")
-    d.multiline_text((90,830),"\n".join(lines),font=f,fill="white",spacing=20)
+    d.multiline_text((90,810),"\n".join(lines),font=f,fill="white",spacing=20)
     d.text((90,1530),footer[:32],font=ImageFont.truetype(font,36),fill="#168CFF")
     d.text((90,1630),"lootstop.xyz",font=ImageFont.truetype(font,44),fill="white")
     im.save(OUT/name)
@@ -129,6 +129,38 @@ for i,(label,body,footer) in enumerate(segments):
     clip=OUT/f"scene{i}.mp4"
     frames=math.ceil(duration*30)
     vf=f"scale=1440:2560,zoompan=z='1.02+0.06*on/{frames}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={frames}:s=1080x1920:fps=30,fade=t=in:d=0.3,fade=t=out:st={duration-0.3}:d=0.3"
+    # Phrase captions timed proportionally to the actual narration duration.
+    # This is estimated timing, not speech recognition or word alignment.
+    words=body.split()
+    phrases=[" ".join(words[j:j+5]) for j in range(0,len(words),5)]
+    speech_duration=duration-1
+    with wave.open(str(wav)) as audio:
+        speech_duration=audio.getnframes()/audio.getframerate()
+    weights=[max(1,len(s)) for s in phrases]
+    total=sum(weights)
+    def ass_time(t):
+        cs=round(t*100)
+        return f"{cs//360000}:{cs//6000%60:02d}:{cs//100%60:02d}.{cs%100:02d}"
+    ass=OUT/f"subtitle{i}.ass"
+    header="""[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,DejaVu Sans,48,&H00FFFFFF,&H0000FFFF,&H00101020,&H00101020,-1,0,0,0,100,100,0,0,3,10,0,2,110,180,510,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    elapsed=0
+    events=[]
+    for phrase,weight in zip(phrases,weights):
+        end=elapsed+speech_duration*weight/total
+        safe=phrase.replace(chr(92)," ").replace("{","(").replace("}",")")
+        events.append(f"Dialogue: 0,{ass_time(elapsed)},{ass_time(end)},Default,,0,0,0,,{safe}")
+        elapsed=end
+    ass.write_text(header+"\n".join(events)+"\n",encoding="utf-8")
+    vf+=f",subtitles={ass.as_posix()}"
     subprocess.run(["ffmpeg","-y","-i",str(OUT/f"scene{i}.png"),"-i",str(wav),"-vf",vf,"-af","apad","-t",str(duration),"-c:v","libx264","-preset","fast","-pix_fmt","yuv420p","-c:a","aac","-ar","48000","-ac","2",str(clip)],check=True)
     clips.append(clip.name)
 (OUT/"concat.txt").write_text("".join(f"file '{c}'\n" for c in clips))

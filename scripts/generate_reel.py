@@ -1,4 +1,4 @@
-import argparse, datetime, json, pathlib, subprocess, textwrap
+import math, argparse, datetime, json, pathlib, subprocess, textwrap
 import feedparser
 from PIL import Image, ImageDraw, ImageFont
 
@@ -27,6 +27,12 @@ font = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 def card(label, body, footer, name):
     im = Image.new("RGB", (1080,1920), "#101020")
     d = ImageDraw.Draw(im)
+    for y in range(0,1920,12):
+        shade=int(15+25*y/1920)
+        d.rectangle((0,y,1080,y+12),fill=(10,shade,shade+22))
+    for x in range(-1920,1080,140):
+        d.line((x,0,x+1920,1920),fill="#17334c",width=3)
+    d.rounded_rectangle((55,210,1025,1740),radius=48,fill="#101020",outline="#168CFF",width=5)
     d.rectangle((0,0,1080,24), fill="#168CFF")
     d.text((90,260),"LOOTSTOP",font=ImageFont.truetype(font,82),fill="#168CFF")
     d.text((90,430),label,font=ImageFont.truetype(font,48),fill="white")
@@ -48,7 +54,23 @@ def card(label, body, footer, name):
     d.text((90,1530),footer[:32],font=ImageFont.truetype(font,36),fill="#168CFF")
     d.text((90,1630),"lootstop.xyz",font=ImageFont.truetype(font,44),fill="white")
     im.save(OUT/name)
-card("GAMING NEWS",title,source,"headline.png")
-card("STAY IN THE GAME","Follow LootStop for gaming updates.", "Gaming news & releases","end.png")
-subprocess.run(["ffmpeg","-y","-loop","1","-i",str(OUT/"headline.png"),"-loop","1","-i",str(OUT/"end.png"),"-f","lavfi","-i","anullsrc=r=48000:cl=stereo","-filter_complex","[0:v]trim=duration=12,setpts=PTS-STARTPTS,fps=30[v0];[1:v]trim=duration=4,setpts=PTS-STARTPTS,fps=30[v1];[v0][v1]concat=n=2:v=1:a=0[v]","-map","[v]","-map","2:a","-t","16","-c:v","libx264","-preset","fast","-pix_fmt","yuv420p","-c:a","aac","-movflags","+faststart",str(OUT/"reel.mp4")],check=True)
+
+import re, html, wave
+title=html.unescape(re.sub(r"<[^>]+>","",title))
+source=html.unescape(source)
+segments=[("GAMING UPDATE","Your gaming news starts here.","Gaming news"),("THE HEADLINE",title,source),("STAY IN THE GAME","Follow LootStop for gaming updates.","lootstop.xyz")]
+clips=[]
+for i,(label,body,footer) in enumerate(segments):
+    card(label,body,footer,f"scene{i}.png")
+    wav=OUT/f"voice{i}.wav"
+    subprocess.run(["espeak-ng","-v","en-us","-s","155","-w",str(wav),body],check=True)
+    with wave.open(str(wav)) as a:
+        duration=max(4,a.getnframes()/a.getframerate()+1)
+    clip=OUT/f"scene{i}.mp4"
+    frames=math.ceil(duration*30)
+    vf=f"scale=1440:2560,zoompan=z='1.02+0.06*on/{frames}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={frames}:s=1080x1920:fps=30,fade=t=in:d=0.3,fade=t=out:st={duration-0.3}:d=0.3"
+    subprocess.run(["ffmpeg","-y","-i",str(OUT/f"scene{i}.png"),"-i",str(wav),"-vf",vf,"-af","apad","-t",str(duration),"-c:v","libx264","-preset","fast","-pix_fmt","yuv420p","-c:a","aac","-ar","48000","-ac","2",str(clip)],check=True)
+    clips.append(clip.name)
+(OUT/"concat.txt").write_text("".join(f"file '{c}'\n" for c in clips))
+subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(OUT/"concat.txt"),"-c","copy","-movflags","+faststart",str(OUT/"reel.mp4")],check=True)
 (OUT/"caption.json").write_text(json.dumps({"title":title,"source":source,"url":url,"caption":f"{title}\n\nSource: {source}\n{url}\n\n#LootStop #GamingNews"},indent=2))

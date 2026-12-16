@@ -63,7 +63,7 @@ clips=[]
 for i,(label,body,footer) in enumerate(segments):
     card(label,body,footer,f"scene{i}.png")
     wav=OUT/f"voice{i}.wav"
-    subprocess.run(["espeak-ng","-v","en-us","-s","155","-w",str(wav),body],check=True)
+    subprocess.run(["python","-m","piper","--model","voices/en_US-lessac-medium.onnx","--output_file",str(wav)],input=body,text=True,check=True)
     with wave.open(str(wav)) as a:
         duration=max(4,a.getnframes()/a.getframerate()+1)
     clip=OUT/f"scene{i}.mp4"

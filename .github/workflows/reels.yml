@@ -30,17 +30,23 @@ jobs:
           path="editions/approved/$date_value.json"
           if [ ! -f "$path" ]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "No reviewed 6.0 edition for $date_value. No video or social post created." >> "$GITHUB_STEP_SUMMARY"
+            echo "No reviewed 6.0/6.1 edition for $date_value. No video or social post created." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           python - "$path" "$date_value" <<'PY'
           import json,sys
           x=json.load(open(sys.argv[1]))
-          assert x['version']=='6.0' and x['kind']=='editorial'
+          assert x['version'] in ('6.0','6.1') and x['kind']=='editorial'
           assert x['edition_id']=='lootstop-'+sys.argv[2]
-          assert x['rights']['review_status']=='editorial_reviewed'
-          assert x['rights']['external_assets']==[]
+          if x['version']=='6.0':
+              assert x['rights']['review_status']=='editorial_reviewed'
+              assert x['rights']['external_assets']==[]
+          else:
+              assert x['review_status']=='editorial_reviewed'
+              assert x['format'] in ('gaming_moments','trailer_spotlight')
           PY
+          version=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$path")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "ready=true" >> "$GITHUB_OUTPUT"
           echo "path=$path" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
@@ -66,7 +72,13 @@ jobs:
         if: steps.edition.outputs.ready == 'true'
         env:
           EDITION_PATH: ${{ steps.edition.outputs.path }}
-        run: python scripts/render_reel6.py --edition "$EDITION_PATH" --out output --voice voices/en_US-ljspeech-medium.onnx
+          VERSION: ${{ steps.edition.outputs.version }}
+        run: |
+          if [ "$VERSION" = "6.0" ]; then
+            python scripts/render_reel6.py --edition "$EDITION_PATH" --out output --voice voices/en_US-ljspeech-medium.onnx
+          else
+            python scripts/render_clips61.py --edition "$EDITION_PATH" --registry approved_visuals.json --assets assets --fetch-approved --out output --voice voices/en_US-ljspeech-medium.onnx
+          fi
       - name: Validate deliverable
         if: steps.edition.outputs.ready == 'true'
         run: |
@@ -78,11 +90,19 @@ jobs:
           a=next(s for s in x['streams'] if s['codec_type']=='audio')
           assert (v['width'],v['height'],v['codec_name'])==(1080,1920,'h264')
           assert a['codec_name']=='aac'
-          assert 61 <= float(x['format']['duration']) <= 96
           c=json.load(open('output/caption.json'))
+          assert (61 if c['version']=='6.0' else 15) <= float(x['format']['duration']) <= 96
           assert c['media_sha256']==hashlib.sha256(open('output/reel.mp4','rb').read()).hexdigest()
           assert c['rights']['review_status']=='editorial_reviewed'
-          assert c['rights']['external_assets']==[]
+          if c['version']=='6.0':
+              assert c['rights']['external_assets']==[]
+          else:
+              assert c['version']=='6.1' and c['kind']=='editorial'
+              registry=json.load(open('approved_visuals.json'))['assets']
+              assert c['rights']['external_assets']
+              for record in c['rights']['external_assets']:
+                  assert record['commercial_editorial_allowed'] is True and record['audio']=='none'
+                  assert {k:v for k,v in record.items() if k!='asset_id'} == registry[record['asset_id']]
           PY
       - uses: actions/upload-artifact@v4
         if: steps.edition.outputs.ready == 'true'
@@ -96,4 +116,4 @@ jobs:
           retention-days: 3
       - name: Report handoff
         if: steps.edition.outputs.ready == 'true'
-        run: echo "Reviewed V6 artifact rendered. No public GitHub release and no social publication." >> "$GITHUB_STEP_SUMMARY"
+        run: echo "Reviewed V6/6.1 artifact rendered. No public GitHub release and no social publication." >> "$GITHUB_STEP_SUMMARY"

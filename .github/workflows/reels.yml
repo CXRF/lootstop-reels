@@ -4,56 +4,96 @@ on:
     - cron: '15 17 * * *'
   workflow_dispatch:
     inputs:
-      demo:
-        description: Generate a demo instead of live news
-        type: boolean
-        default: false
+      date:
+        description: Approved edition date in Puerto Rico (YYYY-MM-DD); leave empty for today
+        type: string
+        required: false
 concurrency:
   group: lootstop-reels
   cancel-in-progress: false
 permissions:
-  contents: write
+  contents: read
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve reviewed edition
+        id: edition
+        env:
+          REQUEST_DATE: ${{ inputs.date }}
+        run: |
+          set -euo pipefail
+          date_value="${REQUEST_DATE:-$(TZ=America/Puerto_Rico date +%F)}"
+          [[ "$date_value" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || exit 1
+          path="editions/approved/$date_value.json"
+          if [ ! -f "$path" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "No reviewed 6.0 edition for $date_value. No video or social post created." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python - "$path" "$date_value" <<'PY'
+          import json,sys
+          x=json.load(open(sys.argv[1]))
+          assert x['version']=='6.0' and x['kind']=='editorial'
+          assert x['edition_id']=='lootstop-'+sys.argv[2]
+          assert x['rights']['review_status']=='editorial_reviewed'
+          assert x['rights']['external_assets']==[]
+          PY
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "path=$path" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
+        if: steps.edition.outputs.ready == 'true'
         with:
           python-version: '3.12'
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
-      - run: pip install -r requirements.txt piper-tts==1.3.0
-      - name: Download neural voice model
+      - if: steps.edition.outputs.ready == 'true'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - if: steps.edition.outputs.ready == 'true'
+        run: pip install 'piper-tts==1.3.0' 'Pillow>=11,<13' 'numpy>=1.26,<3'
+      - name: Obtain audited narration voice
+        if: steps.edition.outputs.ready == 'true'
         run: |
+          set -euo pipefail
           mkdir -p voices
+          base='https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/ljspeech/medium'
+          for f in en_US-ljspeech-medium.onnx en_US-ljspeech-medium.onnx.json MODEL_CARD; do
+            curl --fail --location --silent --show-error "$base/$f" -o "voices/$f"
+          done
           cd voices
-          python -m piper.download_voices en_US-lessac-medium
-      - run: python scripts/generate_reel.py ${{ inputs.demo && '--demo' || '' }}
-      - uses: actions/upload-artifact@v4
-        if: ${{ hashFiles('output/reel.mp4') != '' }}
-        with:
-          name: lootstop-reel
-          path: output/
-          retention-days: 3
-
-      - name: Host preview video on GitHub Releases
-        if: ${{ hashFiles('output/reel.mp4') != '' }}
+          printf '%s\n' '6f52a751e2349abe7a76735eb09dc1875298c77ea2342ffd2fef79ff81b87f22  en_US-ljspeech-medium.onnx' '141d612cc0a95ed7efc1ca936b845c2364967f2e9217c5dbfcf69fc4d6c65860  en_US-ljspeech-medium.onnx.json' 'fbee1529c89d36b3fe76d7e9f3f832dce17f44900a52d76a9bda735654766b4d  MODEL_CARD' | sha256sum -c -
+      - name: Render reviewed edition
+        if: steps.edition.outputs.ready == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          EDITION_PATH: ${{ steps.edition.outputs.path }}
+        run: python scripts/render_reel6.py --edition "$EDITION_PATH" --out output --voice voices/en_US-ljspeech-medium.onnx
+      - name: Validate deliverable
+        if: steps.edition.outputs.ready == 'true'
         run: |
-          tag="reel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" output/reel.mp4 output/caption.json --repo "$GITHUB_REPOSITORY" --title "$tag" --notes "LootStop preview; not automatically published to social media." --prerelease
-          echo "Video URL: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/reel.mp4" >> "$GITHUB_STEP_SUMMARY"
-      - name: Save generated story history
-        if: ${{ github.event_name == 'schedule' && hashFiles('output/reel_history.json') != '' }}
-        run: |
-          mkdir -p state
-          cp output/reel_history.json state/reel_history.json
-          git config user.name "LootStop automation"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state/reel_history.json
-          if ! git diff --cached --quiet; then
-            git commit -m "Record generated reel stories [skip ci]"
-            git push origin HEAD:main
-          fi
+          ffmpeg -v error -i output/reel.mp4 -f null -
+          python - <<'PY'
+          import json,subprocess,hashlib
+          x=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_format','-of','json','output/reel.mp4']))
+          v=next(s for s in x['streams'] if s['codec_type']=='video')
+          a=next(s for s in x['streams'] if s['codec_type']=='audio')
+          assert (v['width'],v['height'],v['codec_name'])==(1080,1920,'h264')
+          assert a['codec_name']=='aac'
+          assert 61 <= float(x['format']['duration']) <= 96
+          c=json.load(open('output/caption.json'))
+          assert c['media_sha256']==hashlib.sha256(open('output/reel.mp4','rb').read()).hexdigest()
+          assert c['rights']['review_status']=='editorial_reviewed'
+          assert c['rights']['external_assets']==[]
+          PY
+      - uses: actions/upload-artifact@v4
+        if: steps.edition.outputs.ready == 'true'
+        with:
+          name: lootstop-reel-v6
+          path: |
+            output/reel.mp4
+            output/caption.json
+            output/subtitles.srt
+            voices/MODEL_CARD
+          retention-days: 3
+      - name: Report handoff
+        if: steps.edition.outputs.ready == 'true'
+        run: echo "Reviewed V6 artifact rendered. No public GitHub release and no social publication." >> "$GITHUB_STEP_SUMMARY"
